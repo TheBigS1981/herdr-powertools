@@ -89,7 +89,18 @@ export function monday(ms) {
 }
 const round2 = (v) => Math.round(v * 100) / 100;
 
-function scratch(p) { return SCRATCH.some((s) => p.startsWith(s) || p === s.slice(0, -1)); }
+function scratch(p) { return SCRATCH.some((s) => p.startsWith(s) || p === s.slice(0, -1)) || WIN_SCRATCH.test(p); }
+// Windows: the system's and the programs' folders, and the user's temporary folder.
+const WIN_SCRATCH = /^[a-z]:\/(windows|program files( \(x86\))?|users\/[^/]+\/appdata\/local\/temp)(\/|$)/i;
+// A Windows path (C:\Users\me\app) the way the rest reads paths: with "/" between its parts.
+function slashes(p) { return p.includes("\\") ? p.replace(/\\/g, "/") : p; }
+// The home folder or above it, too wide to be a project: /Users/me, /home/me. On Windows the
+// drive's root, its first level (C:/work) and C:/Users/me, so C:/work/app is a project.
+function homeLike(p) {
+  const parts = p.split("/").filter(Boolean).length;
+  if (!/^[a-z]:\//i.test(p)) return parts <= 2;
+  return parts <= 2 || /^[a-z]:\/users\/[^/]+\/?$/i.test(p);
+}
 function base(p) { const s = p.replace(/\/+$/, ""); const i = s.lastIndexOf("/"); return i >= 0 ? s.slice(i + 1) || s : s; }
 function parent(p) { const s = p.replace(/\/+$/, ""); const i = s.lastIndexOf("/"); return i > 0 ? base(s.slice(0, i)) : ""; }
 
@@ -106,6 +117,7 @@ export function prepare(docs, now) {
   };
   const projects = new Map();
   const project = (m, p) => {
+    p = slashes(p);
     if (scratch(p)) {
       if (!projects.has(SCRATCH_KEY)) projects.set(SCRATCH_KEY, { key: SCRATCH_KEY, name: "Other folders", dim: "", path: null, machine: null });
       return SCRATCH_KEY;
@@ -170,7 +182,7 @@ export function prepare(docs, now) {
   const other = new Map();
   const list = [...projects.values()].filter((x) => x.key !== SCRATCH_KEY);
   for (const x of list) {
-    const home = x.path.split("/").filter(Boolean).length <= 2;
+    const home = homeLike(x.path);
     const base = x.path.replace(/\/+$/, "") + "/";
     const children = list.filter((y) => y !== x && y.machine === x.machine && y.path.startsWith(base) && !y.path.slice(base.length).includes("/")).length;
     if (home || children >= 2) other.set(x.key, SCRATCH_KEY);

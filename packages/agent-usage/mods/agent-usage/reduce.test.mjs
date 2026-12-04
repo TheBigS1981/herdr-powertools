@@ -202,6 +202,18 @@ test('the home folder and folders holding projects join "Other folders"', () => 
   assert.equal(rangeView(d, 'week', null, now, []).projects.find((p) => p.key === SCRATCH_KEY).cost, 7);
 });
 
+test('Windows paths: projects by folder, the home and the drive\'s first level join "Other folders"', () => {
+  const rows = [row({ d: day(0), h: 10, project: 'C:\\Users\\u', cost: 1 }), row({ d: day(0), h: 10, project: 'C:\\work', cost: 2 }),
+    row({ d: day(0), h: 10, project: 'C:\\work\\app', cost: 3 }), row({ d: day(0), h: 10, project: 'C:\\Users\\u\\Documents\\site', cost: 4 }),
+    row({ d: day(0), h: 10, project: 'C:\\Users\\u\\AppData\\Local\\Temp\\x', cost: 5 }), row({ d: day(0), h: 10, project: 'C:\\Windows\\System32', cost: 6 })];
+  const d = prepare([{ machine: null, doc: { ...here, rows } }], now);
+  assert.equal(d.projects['\nC:/work/app'].name, 'app');
+  assert.equal(d.projects['\nC:/Users/u/Documents/site'].name, 'site');
+  assert.equal(d.projects['\nC:/Users/u/Documents/site'].parent, 'Documents');
+  assert.ok(!d.projects['\nC:/Users/u'] && !d.projects['\nC:/work'] && !d.projects['\nC:\\work\\app']);
+  assert.equal(rangeView(d, 'week', null, now, []).projects.find((p) => p.key === SCRATCH_KEY).cost, 14);
+});
+
 test('the colors: the limits\' claims first, then the range\'s own biggest, six at most', () => {
   const v = rangeView(data, 'month', null, now, ['\n/fixtures/u/b']);
   assert.equal(v.segKeys[0], '\n/fixtures/u/b');
