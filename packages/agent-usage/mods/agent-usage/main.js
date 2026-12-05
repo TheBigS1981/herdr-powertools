@@ -40,6 +40,7 @@ import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, shortWhen as whenShort } from "./limits.js";
 import Glance, { agentIcon, publishLimits } from "./glance.js";
 import * as alias from "./alias.js";
+import { runRemote } from "./remote-run.js";
 
 const HERE = () => `${appHome()}/mods/agent-usage`;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
@@ -53,40 +54,6 @@ const EVERY = 5 * 60_000;
 const EVERY_BUSY = 2 * 60_000;
 const TICK = 30_000;
 const COLLECT_TIMEOUT = 120_000;
-
-// collect.mjs on another machine, for a Windows host: a file in that machine's home,
-// .cache/herdr-agent-usage/collect-<hash>-<length>.mjs, copied once per version of the script in
-// pieces that each fit a Windows command line. Older copies are deleted.
-const REMOTE_CHUNK = 12_000;
-const remoteCopies = new Map(); // machine + path -> Promise of the path there
-function fnv(text) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return h.toString(16).padStart(8, "0");
-}
-function remoteScript(machine, text) {
-  const path = `.cache/herdr-agent-usage/collect-${fnv(text)}-${text.length}.mjs`;
-  const key = `${machine}\n${path}`;
-  let p = remoteCopies.get(key);
-  if (!p) {
-    p = (async () => {
-      const t = { on: machine, timeout: 30_000 };
-      const has = await exec("sh", ["-c", 'test -s "$1"', "sh", path], t);
-      if (has.code === 0) return path;
-      for (let i = 0; i < text.length; i += REMOTE_CHUNK) {
-        const write = i === 0 ? 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1.part"' : 'printf %s "$2" >> "$1.part"';
-        const r = await exec("sh", ["-c", write, "sh", path, text.slice(i, i + REMOTE_CHUNK)], t);
-        if (r.code !== 0) throw new Error((r.stderr || `copy failed, exit code ${r.code}`).trim().split("\n")[0]);
-      }
-      const done = await exec("sh", ["-c", 'mv -f "$1.part" "$1" || exit 1; find "$(dirname "$1")" -name "collect-*.mjs" ! -name "$(basename "$1")" -delete 2>/dev/null; true', "sh", path], t);
-      if (done.code !== 0) throw new Error((done.stderr || "copy failed").trim().split("\n")[0]);
-      return path;
-    })();
-    p.catch(() => remoteCopies.delete(key));
-    remoteCopies.set(key, p);
-  }
-  return p;
-}
 // A Claude reading older than this says its time; older than STALE_DIM it is drawn dim.
 const STALE_SAY = 30 * 60_000;
 const STALE_DIM = 6 * HOUR_MS;
@@ -376,9 +343,11 @@ export default class Usage extends View {
           script ??= readTextFile(`${dir}/collect.mjs`);
           const text = await script;
           // On Windows the script as an argument is longer than a command line may be (32k
-          // characters, os error 206): there it is copied to the machine and run as a file.
-          const args = app()?.platform === "windows" ? [await remoteScript(m.name, text), ...flags]
-            : ["--input-type=module", "-e", text, "--", ...flags];
+          // characters, os error 206): there it runs from a copy on the machine (remote-run.js).
+          if (app()?.platform === "windows") {
+            return { machine: m.name, r: await runRemote(exec, m.name, text, flags, { tz, timeout: COLLECT_TIMEOUT }) };
+          }
+          const args = ["--input-type=module", "-e", text, "--", ...flags];
           const r = tz ? await exec("env", [`TZ=${tz}`, "node", ...args], { on: m.name, timeout: COLLECT_TIMEOUT })
             : await exec("node", args, { on: m.name, timeout: COLLECT_TIMEOUT });
           return { machine: m.name, r };
