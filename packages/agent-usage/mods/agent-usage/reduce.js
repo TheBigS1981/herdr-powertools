@@ -92,14 +92,18 @@ const round2 = (v) => Math.round(v * 100) / 100;
 function scratch(p) { return SCRATCH.some((s) => p.startsWith(s) || p === s.slice(0, -1)) || WIN_SCRATCH.test(p); }
 // Windows: the system's and the programs' folders, and the user's temporary folder.
 const WIN_SCRATCH = /^[a-z]:\/(windows|program files( \(x86\))?|users\/[^/]+\/appdata\/local\/temp)(\/|$)/i;
-// A Windows path (C:\Users\me\app) the way the rest reads paths: with "/" between its parts.
-function slashes(p) { return p.includes("\\") ? p.replace(/\\/g, "/") : p; }
+// A Windows path: a drive letter, then a slash either way (C:\Users\me\app). Only these are
+// rewritten: on macOS and Linux a backslash is a legal character in a folder's name.
+const WIN_PATH = /^[a-z]:[\\/]/i;
+// A Windows path the way the rest reads paths: "/" between its parts, the drive letter upper case.
+function slashes(p) { return WIN_PATH.test(p) ? p[0].toUpperCase() + p.slice(1).replace(/\\/g, "/") : p; }
+// What two paths are compared by: a Windows folder is the same in any case (C:/Code, c:/code).
+function fold(p) { return WIN_PATH.test(p) ? p.toLowerCase() : p; }
 // The home folder or above it, too wide to be a project: /Users/me, /home/me. On Windows the
-// drive's root, its first level (C:/work) and C:/Users/me, so C:/work/app is a project.
+// drive's root, C:/Users and C:/Users/me, so D:/app is a project, as /Volumes/Ext/app is on a Mac.
 function homeLike(p) {
-  const parts = p.split("/").filter(Boolean).length;
-  if (!/^[a-z]:\//i.test(p)) return parts <= 2;
-  return parts <= 2 || /^[a-z]:\/users\/[^/]+\/?$/i.test(p);
+  if (!WIN_PATH.test(p)) return p.split("/").filter(Boolean).length <= 2;
+  return /^[a-z]:\/?$/i.test(p) || /^[a-z]:\/users(\/[^/]+)?\/?$/i.test(p);
 }
 function base(p) { const s = p.replace(/\/+$/, ""); const i = s.lastIndexOf("/"); return i >= 0 ? s.slice(i + 1) || s : s; }
 function parent(p) { const s = p.replace(/\/+$/, ""); const i = s.lastIndexOf("/"); return i > 0 ? base(s.slice(0, i)) : ""; }
@@ -122,7 +126,7 @@ export function prepare(docs, now) {
       if (!projects.has(SCRATCH_KEY)) projects.set(SCRATCH_KEY, { key: SCRATCH_KEY, name: "Other folders", dim: "", path: null, machine: null });
       return SCRATCH_KEY;
     }
-    const key = `${m ?? ""}\n${p}`;
+    const key = `${m ?? ""}\n${fold(p)}`;
     if (!projects.has(key)) projects.set(key, { key, name: base(p) || p, dim: "", path: p, machine: m, parent: parent(p) });
     return key;
   };
@@ -183,8 +187,8 @@ export function prepare(docs, now) {
   const list = [...projects.values()].filter((x) => x.key !== SCRATCH_KEY);
   for (const x of list) {
     const home = homeLike(x.path);
-    const base = x.path.replace(/\/+$/, "") + "/";
-    const children = list.filter((y) => y !== x && y.machine === x.machine && y.path.startsWith(base) && !y.path.slice(base.length).includes("/")).length;
+    const base = fold(x.path).replace(/\/+$/, "") + "/";
+    const children = list.filter((y) => y !== x && y.machine === x.machine && fold(y.path).startsWith(base) && !y.path.slice(base.length).includes("/")).length;
     if (home || children >= 2) other.set(x.key, SCRATCH_KEY);
   }
   if (other.size) {
